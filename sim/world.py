@@ -1,13 +1,15 @@
 """Generate an asset-free Gazebo warehouse in metres."""
 from xml.etree import ElementTree as ET
 
+from grid import generate
+
 NAVY = '0.045 0.12 0.23'
 ORANGE = '1 0.28 0.035'
 GOLD = '1 0.72 0.08'
 WHITE = '0.93 0.96 1'
 
 
-def warehouse(robot, view):
+def warehouse(robot, view, blocked=False):
     sdf = ET.fromstring("""<sdf version="1.10"><world name="depot">
     <physics name="dart" type="ignored"><max_step_size>0.002</max_step_size>
       <real_time_factor>1</real_time_factor></physics>
@@ -71,6 +73,12 @@ def warehouse(robot, view):
     box(0, 0, .36, .8, 1, .72, '0.74 0.46 0.25', True)
     for y in (-.32, .32):
         box(0, y, .36, .805, .055, .725, NAVY)
+
+    if blocked:
+        # Seal the entire central aisle. Both outer aisles remain accessible.
+        for y in (-.99, .99):
+            box(0, y, .36, .8, .98, .72, ORANGE, True)
+    generate(link)
 
     if view:
         pose = '-7.6 -0.85 2.35 0 0.43 0.18' if view == 'aisle' else '-7 -4 11 0 0.97 0.52'

@@ -25,7 +25,7 @@ def launch(args):
         sp.run(['xacro', 'courier.xacro'], stdout=output, check=True)
     with open('/tmp/courier.sdf', 'w') as output:
         sp.run(['gz', 'sdf', '-p', '/tmp/courier.urdf'], stdout=output, check=True)
-    warehouse('/tmp/courier.sdf', args.view)
+    warehouse('/tmp/courier.sdf', args.view, args.blocked)
     topics = TOPICS.copy()
     if args.view:
         topics.append('/view@sensor_msgs/msg/Image[gz.msgs.Image')
@@ -42,10 +42,25 @@ def launch(args):
         start('ros2', 'run', 'robot_state_publisher', 'robot_state_publisher',
               '--ros-args', '-p', 'use_sim_time:=true', '-p',
               'robot_description:=' + Path('/tmp/courier.urdf').read_text())
-        start('drive_guard')
+        if args.nav or args.tasks or args.goal:
+            from navigation import start_navigation
+            start('drive_guard', '--ros-args', '-r', '/cmd_vel:=/nav_cmd')
+            start_navigation(start)
+        else:
+            start('drive_guard')
         if args.view:
             start('python3', '-u', 'camera.py', args.view)
         test = start('python3', '-u', 'smoke.py') if args.smoke else None
+        if args.tasks or args.goal:
+            cmd = ['python3', '-u', 'delivery.py', *(args.tasks or ['custom']),
+                   '--timeout', str(args.timeout)]
+            if args.goal:
+                cmd.extend(['--goal', *map(str, args.goal)])
+            if args.evaluate:
+                cmd.append('--evaluate')
+            if args.blocked:
+                cmd.append('--blocked')
+            test = start(*cmd)
         while True:
             for child in processes:
                 if child.poll() is not None:
@@ -66,7 +81,15 @@ def launch(args):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
-    parser.add_argument('--smoke', action='store_true')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--smoke', action='store_true')
+    mode.add_argument('--nav', action='store_true')
+    mode.add_argument('--tasks', nargs='+', choices=['deliver', 'pickup', 'intermediate',
+                                                   'cancel', 'unreachable'])
+    mode.add_argument('--goal', type=float, nargs=2)
+    parser.add_argument('--evaluate', action='store_true')
+    parser.add_argument('--timeout', type=float, default=100.)
+    parser.add_argument('--blocked', action='store_true')
     parser.add_argument('--view', choices=['aisle', 'overview'])
     signal.signal(signal.SIGTERM, signal.default_int_handler)
     try:

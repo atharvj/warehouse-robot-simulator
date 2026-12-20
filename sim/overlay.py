@@ -4,7 +4,8 @@ import math
 from nav_msgs.msg import Path
 from PIL import ImageDraw, ImageFont
 from rclpy.time import Time
-from std_msgs.msg import String
+from std_msgs.msg import String, Bool
+from geometry_msgs.msg import Twist
 from tf2_ros import Buffer, TransformListener
 
 HEIGHT = 12.5
@@ -15,12 +16,28 @@ class Overlay:
     def __init__(self, node):
         self.tf = Buffer()
         self.listener = TransformListener(self.tf, node)
+        self.event = ''
+        self.valid = self.moving = False
+        node.create_subscription(String, '/fault_event', self.fault, 10)
+        node.create_subscription(Bool, '/scan_valid', self.health, 1)
+        node.create_subscription(Twist, '/drive', self.motion, 1)
         self.plan = []
         self.trail = []
         self.text = 'Localizing'
         self.font = ImageFont.truetype('DejaVuSans-Bold.ttf', 19)
         node.create_subscription(Path, '/plan', self.route, 1)
         node.create_subscription(String, '/delivery_status', self.status, 1)
+
+    def fault(self, msg):
+        phase, mode, _ = msg.data.split()
+        if mode != 'control':
+            self.event = 'LiDAR restored' if phase == 'end' else 'LiDAR fault'
+
+    def health(self, msg):
+        self.valid = msg.data
+
+    def motion(self, msg):
+        self.moving = abs(msg.linear.x) + abs(msg.angular.z) > .001
 
     def route(self, message):
         self.plan = [(p.pose.position.x, p.pose.position.y) for p in message.poses]
@@ -53,6 +70,13 @@ class Overlay:
         for x, text, color in [(22, 'WAREHOUSE   /   01', 'white'), (300, self.text, 'white'),
                                (831, '━━  Nav2 plan', '#55e7ff'), (991, '━━  Traveled', '#ffca40')]:
             draw.text((x, 13), text, fill=color, font=self.font)
+
+        if self.event:
+            state = 'Driving' if self.moving else ('Ready' if self.valid else 'Guard stop')
+            color = '#64f4c2' if self.valid else '#ffb16c'
+            draw.rounded_rectangle((370, 633, 782, 692), radius=8, fill='#0e2033')
+            draw.text((576, 662), self.event + '   /   ' + state, anchor='mm',
+                      fill=color, font=self.font)
 
 
 class SurveyView:

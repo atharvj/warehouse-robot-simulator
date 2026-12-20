@@ -37,8 +37,9 @@ class DriveGuard final : public rclcpp::Node {
     scan_ = create_subscription<Scan>("/scan", rclcpp::SensorDataQoS().keep_last(1),
       [this](const Scan &msg) {
         const auto sim = simulation_time();
-        const auto stamp = rclcpp::Time(msg.header.stamp).nanoseconds();
-        if (!usable(msg) || stamp <= last_stamp_ || stamp <= 0 ||
+        // Do not construct rclcpp::Time from untrusted negative stamps.
+        const auto stamp = int64_t(msg.header.stamp.sec) * 1000000000LL + msg.header.stamp.nanosec;
+        if (!usable(msg) || msg.header.stamp.nanosec >= 1000000000 || stamp <= last_stamp_ || stamp <= 0 ||
             sim - stamp > max_age || stamp - sim > 100000000) {
           inhibit();
           return;

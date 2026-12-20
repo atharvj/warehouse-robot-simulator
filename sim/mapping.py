@@ -49,8 +49,13 @@ def explore():
     tf = Buffer()
     listener = TransformListener(tf, node)
     drive = node.create_publisher(Twist, '/cmd_vel', 1)
-    maps = []
-    node.create_subscription(OccupancyGrid, '/map', lambda m: maps.__setitem__(slice(None), [m]), 1)
+    latest = None
+
+    def receive(grid):
+        nonlocal latest
+        latest = grid
+
+    node.create_subscription(OccupancyGrid, '/map', receive, 1)
     try:
         for x, y in [(-5.7, 0), (-5.7, 3.5), (5.7, 3.5), (5.7, 0),
                      (5.7, -3.5), (-5.7, -3.5), (-5.7, 0), (-4., 0)]:
@@ -59,7 +64,7 @@ def explore():
             tick = 0
             while time.monotonic() < end:
                 rclpy.spin_once(node, timeout_sec=.02)
-                if time.monotonic() < tick or not maps or not tf.can_transform('map','base_link',Time()):
+                if time.monotonic() < tick or latest is None or not tf.can_transform('map','base_link',Time()):
                     continue
                 tick = time.monotonic() + .05
                 pose = tf.lookup_transform('map','base_link',Time()).transform
@@ -80,7 +85,7 @@ def explore():
         end = time.monotonic() + 3
         while time.monotonic() < end:
             rclpy.spin_once(node, timeout_sec=.05)
-        save(maps[-1])
+        save(latest)
     finally:
         drive.publish(Twist())
         node.destroy_node()

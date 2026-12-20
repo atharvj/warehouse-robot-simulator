@@ -10,7 +10,11 @@ from shapely.ops import unary_union
 
 
 class Evaluation:
-    def __init__(self, node):
+    def __init__(self, node, fault=None):
+        self.fault = None
+        if fault:
+            from fault_score import FaultScore
+            self.fault = FaultScore(node, fault)
         bounds = json.loads(Path('/tmp/geometry.json').read_text())
         self.obstacles = unary_union([box(*b) for b in bounds])
         self.samples = []
@@ -48,15 +52,22 @@ class Evaluation:
         error = math.dist(end, xy)
         excursion = max(abs(m[2]) for m in self.samples)
         expected = {'cancel': 'canceled', 'unreachable': 'failed'}.get(task, 'arrived')
+        if self.fault and self.fault.mode == 'permanent':
+            expected = 'timeout'
         passed = (outcome == expected and gap < .15 and len(hold) >= 20 and drift < .01
                   and clearance > .02 and localization < .18
                   and (expected != 'arrived' or error < .20)
                   and (task != 'cancel' or .15 < distance < 3)
-                  and (task != 'deliver' or excursion > (2.8 if blocked else .8)))
+                  and (expected != 'arrived' or task != 'deliver' or excursion > (2.8 if blocked else .8)))
         values = dict(task=task, blocked=blocked, result=outcome, passed=passed, seconds=duration,
                       distance_m=distance, error_m=error, clearance_m=clearance, collisions=contacts,
                       localization_m=localization, recovery_actions=robot.recoveries,
                       drift_m=drift, lateral_m=excursion, max_gap_s=gap)
+        if self.fault:
+            ok, metrics = self.fault.measure(self.samples)
+            passed &= ok
+            passed &= robot.restarts == int(self.fault.mode not in ('permanent', 'control'))
+            values.update(metrics, fault=self.fault.mode, restarts=robot.restarts, passed=passed)
         print('RESULT', json.dumps({k: round(v, 6) if isinstance(v, float) else v
                                     for k, v in values.items()}), flush=True)
         return passed

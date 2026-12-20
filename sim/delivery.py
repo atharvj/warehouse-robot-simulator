@@ -8,7 +8,7 @@ from nav2_msgs.action import NavigateToPose
 from rclpy.action import ActionClient
 from rclpy.parameter import Parameter
 from rclpy.signals import SignalHandlerOptions
-from std_msgs.msg import String
+from std_msgs.msg import String, Bool
 from tf2_ros import Buffer, TransformListener
 
 PADS = {'deliver': (5.7, 0.), 'pickup': (-4., 0.), 'intermediate': (-2., 0.),
@@ -23,6 +23,15 @@ class Courier:
         self.client = ActionClient(node, NavigateToPose, 'navigate_to_pose')
         self.status = node.create_publisher(String, 'delivery_status', 1)
         self.handle = None
+        self.valid = False
+        node.create_subscription(Bool, '/scan_valid', self.health, 1)
+
+    def health(self, msg):
+        self.valid = msg.data
+
+    def ready(self):
+        return self.valid and self.now() > .1 and self.tf.can_transform(
+            'map', 'base_link', self.node.get_clock().now()-rclpy.duration.Duration(seconds=.1))
 
     def now(self):
         return self.node.get_clock().now().nanoseconds * 1e-9
@@ -57,27 +66,50 @@ class Courier:
     def travel(self, label, xy, timeout):
         self.label = label
         self.recoveries = self.next_update = 0
+        start = self.now()
+        deadline = time.monotonic() + 3*timeout
+        self.restarts = 0
+        while True:
+            outcome = self.attempt(xy, start, timeout, deadline)
+            if outcome != 'sensor hold':
+                break
+            self.report('Waiting for LiDAR and localization')
+            if self.restarts:
+                outcome = 'failed'
+                break
+            while not self.ready():
+                if self.now()-start >= timeout or time.monotonic() >= deadline:
+                    outcome = 'timeout'
+                    break
+                rclpy.spin_once(self.node, timeout_sec=.05)
+            if outcome == 'timeout':
+                break
+            self.restarts += 1
+        self.report(f'{label}   {outcome}')
+        return outcome, self.now()-start
+
+    def attempt(self, xy, start, timeout, deadline):
         goal = NavigateToPose.Goal()
         goal.pose.header.frame_id = 'map'
         goal.pose.header.stamp = self.node.get_clock().now().to_msg()
         goal.pose.pose.position.x, goal.pose.pose.position.y = xy
         goal.pose.pose.orientation.w = 1.
-        self.report(f'{label}   goal {xy}')
+        self.report(f'{self.label}   goal {xy}')
         request = self.client.send_goal_async(goal, feedback_callback=self.feedback)
         self.wait(request.done)
         self.handle = request.result()
         if not self.handle.accepted:
             raise RuntimeError('Nav2 rejected goal')
         result = self.handle.get_result_async()
-        start = self.now()
-        deadline = time.monotonic() + 3*timeout
         reason = None
         while not result.done():
             rclpy.spin_once(self.node, timeout_sec=.05)
             elapsed = self.now() - start
             if elapsed >= timeout or time.monotonic() > deadline:
                 reason = 'timeout'
-            elif label == 'cancel' and elapsed >= 2:
+            elif not self.valid:
+                reason = 'sensor hold'
+            elif self.label == 'cancel' and elapsed >= 2:
                 reason = 'cancel'
             if reason:
                 self.cancel()
@@ -89,13 +121,15 @@ class Courier:
                    GoalStatus.STATUS_CANCELED: 'canceled'}.get(status, 'unknown')
         if reason == 'timeout':
             outcome = 'timeout'
-        self.report(f'{label}   {outcome}')
-        return outcome, self.now()-start
+        if reason == 'sensor hold' and outcome == 'canceled':
+            return reason
+        return outcome
 
 
 def run():
     parser = argparse.ArgumentParser()
     parser.add_argument('tasks', nargs='+', choices=list(PADS)+['custom'])
+    parser.add_argument('--fault')
     parser.add_argument('--evaluate', action='store_true')
     parser.add_argument('--blocked', action='store_true')
     parser.add_argument('--goal', type=float, nargs=2)
@@ -109,10 +143,10 @@ def run():
     robot = Courier(node)
     if args.evaluate:
         from evaluate import Evaluation
-        scoring = Evaluation(node)
+        scoring = Evaluation(node, args.fault)
     try:
         robot.wait(lambda: robot.client.server_is_ready() and
-                   robot.tf.can_transform('map', 'base_link', rclpy.time.Time()))
+                   robot.ready())
         robot.pause(2.)
         for task in args.tasks:
             xy = tuple(args.goal) if task == 'custom' else PADS[task]
@@ -123,6 +157,8 @@ def run():
             robot.pause(1.5)
             if args.evaluate and not scoring.score(robot, task, xy, outcome, duration, args.blocked):
                 return 1
+            if args.fault == 'permanent' and outcome == 'timeout':
+                continue
             if outcome != {'unreachable': 'failed', 'cancel': 'canceled'}.get(task, 'arrived'):
                 return 1
         return 0

@@ -40,7 +40,10 @@ def launch(args):
 
     try:
         start('gz', 'sim', '-s', '-r', '--headless-rendering', '/tmp/depot.sdf')
-        start('ros2', 'run', 'ros_gz_bridge', 'parameter_bridge', *topics)
+        remap = ['--ros-args', '-r', '/scan:=/raw_scan'] if args.fault else []
+        start('ros2', 'run', 'ros_gz_bridge', 'parameter_bridge', *topics, *remap)
+        if args.fault:
+            start('python3', '-u', 'faults.py', args.fault)
         start('ros2', 'run', 'robot_state_publisher', 'robot_state_publisher',
               '--ros-args', '-p', 'use_sim_time:=true', '-p',
               'robot_description:=' + Path('/tmp/courier.urdf').read_text())
@@ -64,6 +67,8 @@ def launch(args):
                    '--timeout', str(args.timeout)]
             if args.goal:
                 cmd.extend(['--goal', *map(str, args.goal)])
+            if args.fault:
+                cmd.extend(['--fault', args.fault])
             if args.evaluate:
                 cmd.append('--evaluate')
             if args.blocked:
@@ -100,10 +105,17 @@ if __name__ == '__main__':
     mode.add_argument('--goal', type=float, nargs=2)
     parser.add_argument('--evaluate', action='store_true')
     parser.add_argument('--timeout', type=float, default=100.)
+    parser.add_argument('--fault', choices=['control', 'loss', 'permanent', 'stale', 'invalid'])
     parser.add_argument('--blocked', action='store_true')
     parser.add_argument('--view', choices=['aisle', 'overview', 'route', 'survey'])
     parser.add_argument('--record', action='store_true')
     args = parser.parse_args()
+    if args.fault:
+        if args.tasks != ['deliver']:
+            parser.error('--fault requires --tasks deliver')
+        args.evaluate = True
+        if args.fault == 'permanent':
+            args.timeout = min(args.timeout, 9.)
     if args.mapping and (args.map or not Path('/captures').is_dir()):
         parser.error('--mapping needs an output directory mounted at /captures and no input map')
     if args.record and (not args.view or not Path('/captures').is_dir()):

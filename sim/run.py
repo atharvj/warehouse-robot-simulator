@@ -25,8 +25,10 @@ def launch(args):
         sp.run(['xacro', 'courier.xacro'], stdout=output, check=True)
     with open('/tmp/courier.sdf', 'w') as output:
         sp.run(['gz', 'sdf', '-p', '/tmp/courier.urdf'], stdout=output, check=True)
-    warehouse('/tmp/courier.sdf', args.view, args.blocked)
+    warehouse('/tmp/courier.sdf', args.view, args.blocked, reference=not args.mapping)
     topics = TOPICS.copy()
+    if args.mapping:
+        topics = [t for t in topics if not t.startswith('/truth@')]
     if args.view:
         topics.append('/view@sensor_msgs/msg/Image[gz.msgs.Image')
     processes = []
@@ -44,13 +46,17 @@ def launch(args):
               'robot_description:=' + Path('/tmp/courier.urdf').read_text())
         if args.nav or args.tasks or args.goal:
             from navigation import start_navigation
-            start('drive_guard', '--ros-args', '-r', '/cmd_vel:=/nav_cmd')
-            start_navigation(start)
+            start('drive_guard', '--ros-args', '-p', 'use_sim_time:=true', '-r', '/cmd_vel:=/nav_cmd')
+            start_navigation(start, args.map)
         else:
-            start('drive_guard')
+            start('drive_guard', '--ros-args', '-p', 'use_sim_time:=true')
         if args.view:
             start('python3', '-u', 'camera.py', args.view, *(['--record'] if args.record else []))
         test = start('python3', '-u', 'smoke.py') if args.smoke else None
+        if args.mapping:
+            from mapping import start_slam
+            start_slam(start)
+            test = start('python3', '-u', 'mapping.py')
         if args.guard_test:
             test = start('python3', '-u', 'guard_test.py')
         if args.tasks or args.goal:
@@ -86,6 +92,8 @@ if __name__ == '__main__':
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--smoke', action='store_true')
     mode.add_argument('--guard-test', action='store_true')
+    mode.add_argument('--mapping', action='store_true')
+    parser.add_argument('--map')
     mode.add_argument('--nav', action='store_true')
     mode.add_argument('--tasks', nargs='+', choices=['deliver', 'pickup', 'intermediate',
                                                    'cancel', 'unreachable'])
@@ -93,9 +101,11 @@ if __name__ == '__main__':
     parser.add_argument('--evaluate', action='store_true')
     parser.add_argument('--timeout', type=float, default=100.)
     parser.add_argument('--blocked', action='store_true')
-    parser.add_argument('--view', choices=['aisle', 'overview', 'route'])
+    parser.add_argument('--view', choices=['aisle', 'overview', 'route', 'survey'])
     parser.add_argument('--record', action='store_true')
     args = parser.parse_args()
+    if args.mapping and (args.map or not Path('/captures').is_dir()):
+        parser.error('--mapping needs an output directory mounted at /captures and no input map')
     if args.record and (not args.view or not Path('/captures').is_dir()):
         parser.error('--record needs --view and a /captures mount')
     signal.signal(signal.SIGTERM, signal.default_int_handler)

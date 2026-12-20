@@ -55,7 +55,11 @@ overlay = None
 if sys.argv[1] == 'route':
     from overlay import Overlay
     overlay = Overlay(node)
-recording = open('/captures/delivery.mjpeg', 'wb', buffering=0) if '--record' in sys.argv else None
+if sys.argv[1] == 'survey':
+    from overlay import SurveyView
+    overlay = SurveyView(node)
+name = 'survey' if sys.argv[1] == 'survey' else 'delivery'
+recording = open(f'/captures/{name}.mjpeg', 'wb', buffering=0) if '--record' in sys.argv else None
 node.create_subscription(Frame, '/view', receive, 1)
 server = ThreadingHTTPServer(('', 8080), Stream)
 threading.Thread(target=server.serve_forever, daemon=True).start()

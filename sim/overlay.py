@@ -53,3 +53,40 @@ class Overlay:
         for x, text, color in [(22, 'WAREHOUSE   /   01', 'white'), (300, self.text, 'white'),
                                (831, '━━  Nav2 plan', '#55e7ff'), (991, '━━  Traveled', '#ffca40')]:
             draw.text((x, 13), text, fill=color, font=self.font)
+
+
+class SurveyView:
+    """Two live views, using the same world scale on both sides."""
+    def __init__(self, node):
+        from nav_msgs.msg import OccupancyGrid
+        self.grid = None
+        self.font = ImageFont.truetype('DejaVuSans-Bold.ttf', 22)
+        node.create_subscription(OccupancyGrid, '/map', self.update, 1)
+
+    def update(self, msg):
+        from PIL import Image
+        info = msg.info
+        pixels = bytes(95 if v < 0 else 232 if v == 0 else 12 for v in msg.data)
+        patch = Image.frombytes('L', (info.width, info.height), pixels)
+        view = Image.new('L', (340, 300), 95)
+        origin = info.origin.position
+        view.paste(patch.transpose(Image.Transpose.FLIP_TOP_BOTTOM),
+                   (round((origin.x-4+8.5)*20), round((7.5-origin.y)*20)-info.height))
+        self.grid = view.resize((544, 480), Image.Resampling.NEAREST)
+
+    def draw(self, image):
+        from PIL import Image
+        scale = image.width / (2 * math.tan(FOV/2) * 16)
+        w, h = round(8.5*scale), round(7.5*scale)
+        live = image.crop((576-w, 360-h, 576+w, 360+h)).resize((544, 480))
+        draw = ImageDraw.Draw(image)
+        draw.rectangle((0, 0, 1152, 720), fill='#0e2033')
+        image.paste(live, (22, 112))
+        if self.grid:
+            image.paste(self.grid, (586, 112))
+        for x, text, color in [(22, 'GAZEBO   /   Survey', 'white'),
+                               (586, 'SLAM TOOLBOX   /   Live map', '#55e7ff')]:
+            draw.text((x, 57), text, fill=color, font=self.font)
+        for x, color, label in [(586, 232, 'Free'), (750, 12, 'Occupied'), (948, 95, 'Unknown')]:
+            draw.rectangle((x, 633, x+22, 655), fill=(color,)*3)
+            draw.text((x+32, 630), label, fill='white', font=self.font)

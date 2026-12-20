@@ -9,7 +9,7 @@ GOLD = '1 0.72 0.08'
 WHITE = '0.93 0.96 1'
 
 
-def warehouse(robot, view, blocked=False):
+def warehouse(robot, view, blocked=False, reference=True):
     sdf = ET.fromstring("""<sdf version="1.10"><world name="depot">
     <physics name="dart" type="ignored"><max_step_size>0.002</max_step_size>
       <real_time_factor>1</real_time_factor></physics>
@@ -78,13 +78,14 @@ def warehouse(robot, view, blocked=False):
         # Seal the entire central aisle. Both outer aisles remain accessible.
         for y in (-.99, .99):
             box(0, y, .36, .8, .98, .72, ORANGE, True)
-    generate(link)
+    if reference:
+        generate(link)
 
     if view:
         pose = '-7.6 -0.85 2.35 0 0.43 0.18' if view == 'aisle' else '-7 -4 11 0 0.97 0.52'
         from overlay import HEIGHT, FOV
-        if view == 'route':
-            pose = f'0 0 {HEIGHT} 0 1.57079633 1.57079633'
+        if view in ('route', 'survey'):
+            pose = f"0 0 {16 if view == 'survey' else HEIGHT} 0 1.57079633 1.57079633"
         link.append(ET.fromstring(f"""<sensor name="monitor" type="camera">
           <pose>{pose}</pose><topic>/view</topic><update_rate>{6 if view == 'route' else 3}</update_rate>
           <camera><horizontal_fov>{FOV}</horizontal_fov>

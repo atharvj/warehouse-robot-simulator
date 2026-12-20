@@ -8,6 +8,7 @@
 #include <geometry_msgs/msg/twist.hpp>
 #include <rclcpp/rclcpp.hpp>
 #include <sensor_msgs/msg/laser_scan.hpp>
+#include <std_msgs/msg/bool.hpp>
 
 using namespace std::chrono_literals;
 using Twist = geometry_msgs::msg::Twist;
@@ -19,7 +20,13 @@ class DriveGuard final : public rclcpp::Node {
  public:
   DriveGuard() : Node("drive_guard") {
     output_ = create_publisher<Twist>("/drive", 1);
-    command_ = create_subscription<Twist>("/cmd_vel", 1, [this](const Twist &msg) {
+    accepted_ = create_publisher<Scan>("/checked_scan", 1);
+    health_ = create_publisher<std_msgs::msg::Bool>("/scan_valid", 1);
+    command_ = create_subscription<Twist>("/cmd_vel", 1, [this](const Twist &msg, const rclcpp::MessageInfo &info) {
+      // Twist is unstamped. DDS source time and the rearm boundary are both
+      // system time on this single host. Reject queued pre-recovery samples.
+      const auto sent = info.get_rmw_message_info().source_timestamp;
+      if (!valid_ || sent <= rearmed_) return;
       target_ = Twist{};
       if (std::isfinite(msg.linear.x) && std::isfinite(msg.angular.z)) {
         target_.linear.x = std::clamp(msg.linear.x, -0.35, 0.6);
@@ -27,8 +34,16 @@ class DriveGuard final : public rclcpp::Node {
       }
       received_ = Clock::now();
     });
-    scan_ = create_subscription<Scan>("/scan", rclcpp::SensorDataQoS(),
+    scan_ = create_subscription<Scan>("/scan", rclcpp::SensorDataQoS().keep_last(1),
       [this](const Scan &msg) {
+        const auto sim = simulation_time();
+        const auto stamp = rclcpp::Time(msg.header.stamp).nanoseconds();
+        if (!usable(msg) || stamp <= last_stamp_ || stamp <= 0 ||
+            sim - stamp > max_age || stamp - sim > 100000000) {
+          inhibit();
+          return;
+        }
+        last_stamp_ = stamp;
         double rear = std::numeric_limits<double>::infinity();
         points_.clear();
         double nearest = std::numeric_limits<double>::infinity();
@@ -47,14 +62,28 @@ class DriveGuard final : public rclcpp::Node {
         clear_ = std::isfinite(nearest) && nearest > 0.75;
         rear_clear_ = std::isfinite(rear) && rear > 0.59;
         clear_scan_ = std::isfinite(nearest) && std::isfinite(rear);
+        if (!clear_scan_) {
+          inhibit();
+          return;
+        }
         scanned_ = Clock::now();
+        if (!valid_) {
+          rearmed_ = rclcpp::Clock(RCL_SYSTEM_TIME).now().nanoseconds();
+          valid_ = true;
+        }
+        accepted_->publish(msg);
       });
     timer_ = create_wall_timer(50ms, [this]() {
       auto now = Clock::now();
+      if (simulation_time() - last_stamp_ > max_age || now - scanned_ > 1500ms)
+        inhibit();
+      std_msgs::msg::Bool state;
+      state.data = valid_;
+      health_->publish(state);
       Twist drive = target_;
       // Fail closed if two publishers compete on the selected input.
       if (command_->get_publisher_count() > 1 ||
-          now - received_ > 400ms || now - scanned_ > 1500ms)
+          !valid_ || now - received_ > 400ms)
         drive = Twist{};
       if (!clear_ && drive.linear.x > 0)
         drive.linear.x = 0;
@@ -65,6 +94,38 @@ class DriveGuard final : public rclcpp::Node {
   }
 
  private:
+  // Age in simulated nanoseconds is independent of real-time factor.
+  static constexpr int64_t max_age = 300000000;
+  int64_t last_stamp_ = 0, previous_time_ = 0, rearmed_ = 0;
+  bool valid_ = false;
+
+  void inhibit() {
+    valid_ = false;
+    target_ = Twist{};
+  }
+
+  int64_t simulation_time() {
+    const int64_t t = get_clock()->now().nanoseconds();
+    if (t < previous_time_) {
+      inhibit();
+      last_stamp_ = 0;
+    }
+    previous_time_ = t;
+    return t;
+  }
+
+  static bool usable(const Scan &s) {
+    // This robot has 361 one-degree rays in an enclosed warehouse.
+    if (s.header.frame_id != "laser" || s.ranges.size() != 361 ||
+        !(std::abs(s.angle_min + M_PI) < .001 && std::abs(s.angle_max - M_PI) < .001 &&
+          std::abs(s.angle_increment - M_PI/180) < .00001 &&
+          s.range_min > 0 && s.range_max > s.range_min)) return false;
+    return std::all_of(s.ranges.begin(), s.ranges.end(), [&s](float r) {
+      return (std::isfinite(r) && r >= s.range_min && r <= s.range_max) ||
+             r == std::numeric_limits<float>::infinity();
+    });
+  }
+
   // Sweep the padded chassis and wheels along the requested arc. A full
   // spin circle would reject small steering corrections alongside a crate.
   bool safe_arc(const Twist &cmd) const {
@@ -86,6 +147,8 @@ class DriveGuard final : public rclcpp::Node {
   Twist target_;
   bool clear_ = false, rear_clear_ = false, clear_scan_ = false;
   Clock::time_point received_{}, scanned_{};
+  rclcpp::Publisher<Scan>::SharedPtr accepted_;
+  rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr health_;
   rclcpp::Publisher<Twist>::SharedPtr output_;
   rclcpp::Subscription<Twist>::SharedPtr command_;
   rclcpp::Subscription<Scan>::SharedPtr scan_;

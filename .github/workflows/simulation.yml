@@ -1,0 +1,60 @@
+name: Simulation
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['docs/**', 'README.md', 'LICENSE']
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      extended:
+        description: Run both complete regression suites
+        type: boolean
+        default: false
+      failure_probe:
+        description: Verify failure propagation with an unreachable goal
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  simulation:
+    runs-on: ubuntu-24.04
+    timeout-minutes: ${{ inputs.extended && 90 || 30 }}
+    env:
+      IMAGE: warehouse:local
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Build ROS, Gazebo and C++ guard
+        run: |
+          mkdir -p captures
+          docker build -t "$IMAGE" .
+      - name: Check Python syntax and lint
+        run: |
+          docker run --rm --network none "$IMAGE" python3 -m compileall -q /sim
+          docker run --rm --network none "$IMAGE" python3 -m flake8 --select=E9,F63,F7,F82 /sim
+      - name: Probe a failed delivery
+        if: inputs.failure_probe
+        run: ./check.sh probe --goal 0 0 --evaluate
+      - name: Physics, sensors and transforms
+        run: ./check.sh smoke --smoke
+      - name: Delivery using the saved survey
+        run: ./check.sh survey --map maps/warehouse.yaml --tasks deliver --evaluate
+      - name: Temporary laser loss and recovery
+        run: ./check.sh recovery --tasks deliver --fault loss
+      - name: Permanent loss and safe stop
+        run: ./check.sh permanent --tasks deliver --fault permanent
+      - name: Extended trials
+        if: inputs.extended
+        run: |
+          ./validate.sh
+          ./validate_m3.sh
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: simulation-logs
+          path: captures/**/*.log
+          retention-days: 7

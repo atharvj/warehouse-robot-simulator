@@ -1,5 +1,83 @@
 # Warehouse Robot Simulator validation
 
+## Milestone 3 · Mapping and LiDAR faults
+
+December 20, 2026. Local ARM64 Docker, ROS 2 Jazzy, SLAM Toolbox 2.8.5, Nav2 1.3.14 and Gazebo Sim 8.15.0. The earlier sections describe the hardware, motion tests and geometric contact check. Times below are simulated seconds.
+
+### Survey and independent navigation
+
+[Mapping](../sim/mapping.py) configures the packaged asynchronous SLAM Toolbox node. Its scan matching and loop closure use validated laser scans, wheel odometry and TF. There is no custom SLAM algorithm. The survey follows eight targets around the racks. Neither a reference grid nor a world pose topic is available while mapping. The occupancy image is flipped from ROS row order to PGM row order. Export translates the origin by −4 m in X because the first scan is at pickup with axes parallel to the warehouse. The translation is fixed before testing. No fitting to the reference is performed.
+
+[Comparison](../sim/compare.py) independently regenerates the 5 cm geometric grid after export. It places the saved grid at the nearest cell of its registered origin and treats uncovered cells as unknown. On the [bundled map](../sim/maps/warehouse.yaml) these checks gave the following results.
+
+| Measure | Count | Result |
+| --- | ---: | ---: |
+| Reference free cells with a known survey value | 69,015 / 73,930 | 93.35% |
+| Survey occupied cells within two cells of reference solids | 4,365 / 4,371 | 99.86% |
+| Reference surface cells within two cells of survey occupancy | 2,485 / 2,846 | 87.32% |
+
+The two-cell tolerance is 10 cm per axis. Surface cells border free space in an eight-neighbor grid. Coverage measures observation, not classification. Thick shelf interiors, gaps between cartons at scanner height and shadows behind racks limit agreement. A single horizontal laser plane cannot certify every part of the warehouse as traversable.
+
+Five fresh offline AMCL sessions used the same saved map. All arrived with zero sampled contacts and zero Nav2 recovery actions. Mean travel was 9.972 m in 19.693 s. Mean final localization error was 1.63 cm. The known-map ten-run baseline appears under Milestone 2. The small differences do not establish that either map performs better.
+
+| Run | Time (s) | Distance (m) | Goal error (cm) | Localization error (cm) | Clearance (cm) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | 19.584 | 9.968 | 9.69 | 0.98 | 10.91 |
+| 2 | 19.724 | 9.982 | 9.27 | 2.03 | 10.59 |
+| 3 | 19.682 | 9.967 | 10.49 | 1.75 | 11.93 |
+| 4 | 19.704 | 9.972 | 10.28 | 2.09 | 10.25 |
+| 5 | 19.772 | 9.970 | 9.80 | 1.30 | 12.63 |
+
+### Fault delivery tests
+
+The [injector](../sim/faults.py) starts with the first scan timestamp at least 2 s after a drive command exceeds 0.15 m/s. Loss suppresses packets, stale subtracts 2 s from each timestamp and invalid alternates a NaN center ray with a truncated 120-ray scan. Control passes scans unchanged. Temporary impairments end on the first scan at least 3 s after onset. Permanent loss lasts through the 9 s action deadline and 1.5 s settling check.
+
+Only the injector subscribes to the bridge's remapped `/raw_scan`. It publishes `/scan` to the C++ guard, which forwards accepted packets on `/checked_scan`. AMCL and both Nav2 costmaps therefore experience missing data when the guard rejects scans. [Scoring](../sim/fault_score.py) checks these subscriptions. The guard rejects malformed, non-increasing, more than 300 ms old or more than 100 ms future-dated scans. It also checks front and rear returns. A 1.5 s steady-clock scan lease and 400 ms command lease still apply if simulation time stalls. A clock rewind clears permission to drive. After restoration, only a command published after rearming is eligible. This uses DDS source timestamps on the same host.
+
+- Detection starts at the original timestamp of the first impaired packet and ends at the evaluator's first observed invalid guard state. Scheduling and the 50 ms wall-time guard timer affect this measurement.
+- Stop time uses the same onset and ends at the start of the final continuous interval below 0.01 m/s lasting at least 0.30 s before restoration or test end. Distance sums consecutive world XY samples during impairment, starting at the first sample on or after onset. At 30 Hz this can omit up to one sampling interval. A motionless interval can begin before the status callback is observed.
+- Each test requires detection under 0.5 s, a sustained stop within 0.7 s, travel below 0.35 m and the existing clearance and drift checks. A temporary fault must permit exactly one goal resubmission and arrival. Permanent loss must remain inhibited without resubmission. Controls must arrive without a restart or an invalid state in the observation window.
+
+| Scenario | Trial | Detect (s) | Stop (s) | Fault travel (cm) | Outcome | Total (s) | Contacts |
+| --- | ---: | ---: | ---: | ---: | --- | ---: | ---: |
+| permanent | 1 | 0.216 | 0.288 | 12.74 | timeout | 9.000 | 0 |
+| stale | 1 | 0.056 | 0.140 | 4.75 | arrived | 22.506 | 0 |
+| invalid | 1 | 0.034 | 0.106 | 3.47 | arrived | 22.732 | 0 |
+| loss | 1 | 0.238 | 0.310 | 14.67 | arrived | 22.628 | 0 |
+| control | 1 | — | — | — | arrived | 19.758 | 0 |
+| permanent | 2 | 0.216 | 0.276 | 13.52 | timeout | 9.000 | 0 |
+| stale | 2 | 0.018 | 0.106 | 2.63 | arrived | 22.876 | 0 |
+| invalid | 2 | 0.014 | 0.072 | 2.36 | arrived | 22.446 | 0 |
+| loss | 2 | 0.226 | 0.310 | 13.95 | arrived | 22.752 | 0 |
+| control | 2 | — | — | — | arrived | 19.924 | 0 |
+
+All six temporary impairments finished with one restart each. Both permanent outages timed out with zero restarts. Neither control run triggered inhibition. An additional clean-image dropout check detected loss at 0.248 s, stopped at 0.310 s after 15.22 cm and arrived after one restart.
+
+### Failures and regression evidence
+
+- Before the fix, an isolated probe continuously published scans aged 2 s. The previous guard still output 0.3 m/s. The same probe now observes zero. Pause, rewind and restoration without a new command kept output at zero. Fresh commands resumed motion.
+- The first transient dropout stopped in 0.286 s after 13.61 cm but the delivery failed at 4.058 s. AMCL transforms expired and Nav2 exhausted four clear actions. The client now cancels on inhibition, waits for fresh scans and a recent map transform, and allows one resubmission. A recording startup also hit negative ROS time during initialization. The client now waits for the clock before checking recent TF. These development runs preceded the series above.
+- The recorded recovery run stopped after 0.310 s and 14.17 cm and arrived at 23.286 s. A Nav2 halt warning appeared during cancellation. Controller logs confirmed cancellation and the stop was independently measured.
+- A clean GitHub checkout of d3be4ac built a 4.76 GB image with cached Docker layers. Offline smoke measured 0.80475 m of motion and 0.80480 m of odometry. The turn and reverse check stopped 18.5 cm short of the crate. Competing publishers inhibited motion. One offline run of each earlier scenario passed, including the 16.72 m forced detour, cancellation and bounded rejection of the crate goal.
+- A fresh survey from that checkout achieved 93.08% free-space coverage, 99.57% occupied precision and 87.39% surface recall. A separate session loaded that new file and arrived in 19.894 s with 7.10 cm goal error. These are repeatability checks in one simulated layout. They cannot establish safety under other faults, moving obstacles or hardware timing.
+
+### Reproduce
+
+See the [README](../README.md) for survey, saved-map and live fault commands. The suite uses fresh containers and writes logs under `captures/m3-tests/`. The following checks use the built image.
+
+```sh
+docker run --rm --network none warehouse:m3 python3 compare.py maps/warehouse.yaml
+docker run --rm --network none warehouse:m3 bash -c 'drive_guard --ros-args -p use_sim_time:=true & timeout 20 python3 -u freshness_test.py'
+./validate_m3.sh
+```
+
+For recordings, add `--record` and mount a writable `/captures` directory. [Survey](survey.mp4) plays 3 Hz sensor frames at 9 fps (3×). [LiDAR recovery](lidar.mp4) plays 6 Hz frames at 6 fps. Both use the actual camera and ROS telemetry. To encode the files on the host, run the following commands.
+
+```sh
+ffmpeg -f mjpeg -framerate 9 -i captures/survey.mjpeg -c:v libx264 -crf 18 -pix_fmt yuv420p -movflags +faststart captures/survey.mp4
+ffmpeg -f mjpeg -framerate 6 -i captures/delivery.mjpeg -c:v libx264 -crf 18 -pix_fmt yuv420p -movflags +faststart captures/lidar.mp4
+```
+
 ## Milestone 2 · Autonomous navigation
 
 Tested on December 20, 2026 with the M2 Pro setup below, Nav2 1.3.14 and Gazebo Sim 8.15.0. Each trial in `./validate.sh` launched a fresh ARM64 container with Docker networking disabled. Trial 1 continued to pickup after delivery. The other nine outbound runs ended at delivery. This short series checks repeatability under one layout and sensor model.

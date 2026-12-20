@@ -1,0 +1,7 @@
+FROM ros:jazzy-ros-base
+RUN apt-get -o Acquire::Retries=3 update && \
+    apt-get install -y --no-install-recommends ros-jazzy-ros-gz-sim ros-jazzy-ros-gz-bridge \
+      ros-jazzy-xacro ros-jazzy-robot-state-publisher ros-jazzy-tf2-ros-py \
+      libgl1-mesa-dri libegl-mesa0 python3-pil && rm -rf /var/lib/apt/lists/*
+ENV LIBGL_ALWAYS_SOFTWARE=1 ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
+WORKDIR /sim

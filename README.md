@@ -1,52 +1,57 @@
 # Warehouse Robot Simulator
 
-A differential-drive courier in a 16 × 14 m Gazebo warehouse. Four stocked racks flank marked aisles. The robot starts on the green pickup pad facing a strapped crate. The blue pad marks delivery. Milestone 1 covers physics, sensing, manual motion and repeatable checks.
+Give a simulated differential-drive robot a destination in a 16 × 14 m warehouse. ROS 2 Nav2 plans a route around the freight crate and shelving, then steers from the green pickup pad to the blue delivery pad. Gazebo Harmonic simulates the drive, encoders, LiDAR, IMU and cameras.
 
-![Gazebo camera showing the courier on the pickup pad](docs/aisle.jpg)
+[![A Gazebo overhead frame with the planned and traveled paths](docs/route.jpg)](docs/delivery.mp4)
 
-[Overhead camera](docs/overview.jpg) · [After motion](docs/moved.jpg) · [Measured results](docs/validation.md)
+[Watch the 25-second delivery](https://github.com/atharvj/warehouse-robot-simulator/raw/refs/heads/main/docs/delivery.mp4) · [Aisle camera](docs/aisle.jpg) · [Validation and limitations](docs/validation.md)
 
-## Run the test
+Across ten fresh headless runs the courier arrived **10/10 times**, averaging 19.88 simulated seconds and 9.97 m. Minimum measured clearance was 10.5 cm. The [test report](docs/validation.md) also covers an earlier failed run and the safety change it prompted.
 
-Start Docker Desktop. These commands use the host's native architecture on Apple Silicon. The build needs internet access for Ubuntu and ROS packages. Runtime uses local assets and software rendering.
+## Run a delivery
+
+Start Docker Desktop. The first build downloads Ubuntu and ROS packages. Tested on native ARM64 Linux on Apple Silicon with software rendering.
 
 ```sh
 git clone https://github.com/atharvj/warehouse-robot-simulator.git
 cd warehouse-robot-simulator
-docker build -t warehouse:m1 .
-docker run --rm warehouse:m1
+docker build -t warehouse:m2 .
+docker run --rm --network none warehouse:m2 python3 -u run.py --tasks deliver --evaluate
 ```
 
-The default command starts a headless Gazebo server, connects ROS, drives forward for two simulated seconds, brakes, then checks the command watchdog. Look for measurements and `PASS`. A failed check, missing data or unexpected node exit returns a nonzero status. Run a fresh container for each trial.
+The container prints progress, scores the run and exits. Add `--blocked` to seal the center aisle. Use `--tasks deliver pickup` for a round trip or replace `--tasks deliver` with `--goal -2 0` for a custom goal in map metres. The default action timeout is 100 simulated seconds.
 
-## Watch and drive
+## Watch and control
 
 ```sh
-docker run --rm --name courier -p 127.0.0.1:8080:8080 warehouse:m1 python3 -u run.py --view aisle
+docker run --rm --name courier -p 127.0.0.1:8080:8080 warehouse:m2 python3 -u run.py --nav --view route
 ```
 
-Open [the local camera](http://127.0.0.1:8080/) after startup. Gazebo renders a 1152 × 720 RGB sensor at 3 Hz in simulation time. The HTTP endpoint streams its frames directly. Choose `--view overview` for a second angle. Omit `--view aisle` and the port mapping for a persistent headless server.
-
-In a second terminal, send a short forward command and inspect odometry.
+Open [the live camera](http://127.0.0.1:8080/) and use a second terminal. Cyan shows the Nav2 plan. Gold follows the estimated robot position. The fixed `aisle` and `overview` cameras are also available.
 
 ```sh
-docker exec courier /ros_entrypoint.sh ros2 topic pub -r 10 --times 15 /cmd_vel geometry_msgs/msg/Twist '{linear: {x: 0.3}}'
-docker exec courier /ros_entrypoint.sh ros2 topic echo --once /odom
+docker exec -it courier /ros_entrypoint.sh python3 -u delivery.py deliver
+docker exec -it courier /ros_entrypoint.sh python3 -u delivery.py pickup
 docker stop courier
 ```
 
-To capture the latest camera frame during a test, mount a writable directory.
+Press Ctrl-C in the client terminal during travel to request cancellation. For manual Twist control, launch without `--nav` and select `--view aisle`. In that mode the guard listens to `/cmd_vel` instead of `/nav_cmd`.
+
+## Navigation
+
+1. [World generation](sim/world.py) builds the racks, floor, crate and [Xacro robot](sim/courier.xacro). The [grid generator](sim/grid.py) rasterizes the same static collision boxes at 5 cm resolution.
+2. [AMCL](sim/nav.yaml) matches laser scans to the map. Pickup is (−4, 0) in the map and (0, 0) in wheel odometry. TF connects `map → odom → base_link → laser`.
+3. [The client](sim/delivery.py) sends one NavigateToPose action per destination. NavFn plans through the inflated global costmap. Regulated Pure Pursuit checks the local costmap and steers. The [behavior tree](sim/delivery.xml) allows two clear-and-replan attempts on failure.
+4. The [C++ guard](sim/drive_guard.cpp) checks command and scan freshness, competing publishers, forward and rear clearances and turning arcs before sending Twist to Gazebo. Only [evaluation](sim/evaluate.py) and regression tests read the simulated world pose.
+
+## Tests
 
 ```sh
-mkdir -p captures
-docker run --rm -v "$PWD/captures:/captures" warehouse:m1 python3 -u run.py --smoke --view overview
+docker run --rm --network none warehouse:m2
+docker run --rm --network none warehouse:m2 python3 -u run.py --guard-test
+./validate.sh
 ```
 
-## How it works
+The first command runs the original smoke test. The suite starts ten independent deliveries plus return, detour, intermediate, unreachable and cancellation checks. Logs stay in `captures/`. See [validation](docs/validation.md) for the measurements and recording command.
 
-- [Xacro](sim/courier.xacro) defines 0.10 m wheels, 0.575 m track, two low-friction supports, an IMU and a 360° scanner. [Python](sim/world.py) builds the SDF world and includes the converted robot.
-- [Drive guard](sim/drive_guard.cpp) limits planar Twist commands and publishes to Gazebo via `/drive`. Commands expire after 400 ms of wall time. Stale scans stop motion after 1.5 s. A forward sector check blocks forward travel within 0.75 m. It does not protect reversing or turning.
-- [Launch](sim/run.py) bridges `/clock`, `/joint_states`, `/odom`, `/scan`, `/imu` and `/tf`. Robot state publisher completes the tree from `odom` through `base_link` to the wheels and laser. The IMU is at the base origin.
-- [Smoke test](sim/smoke.py) compares wheel odometry with Gazebo world pose on `/truth` and independent laser range change. World and odometry origins differ by the spawn offset.
-
-No route planning, task allocation or fault injection is included. [MIT licensed](LICENSE).
+[MIT license](LICENSE)

@@ -82,9 +82,12 @@ def warehouse(robot, view, blocked=False):
 
     if view:
         pose = '-7.6 -0.85 2.35 0 0.43 0.18' if view == 'aisle' else '-7 -4 11 0 0.97 0.52'
+        from overlay import HEIGHT, FOV
+        if view == 'route':
+            pose = f'0 0 {HEIGHT} 0 1.57079633 1.57079633'
         link.append(ET.fromstring(f"""<sensor name="monitor" type="camera">
-          <pose>{pose}</pose><topic>/view</topic><update_rate>3</update_rate>
-          <camera><horizontal_fov>1.35</horizontal_fov>
+          <pose>{pose}</pose><topic>/view</topic><update_rate>{6 if view == 'route' else 3}</update_rate>
+          <camera><horizontal_fov>{FOV}</horizontal_fov>
           <image><width>1152</width><height>720</height><format>R8G8B8</format></image>
           <clip><near>0.05</near><far>40</far></clip></camera></sensor>"""))
     model = ET.parse(robot).find('model')

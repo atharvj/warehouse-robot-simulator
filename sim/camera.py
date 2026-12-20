@@ -18,9 +18,13 @@ def receive(msg):
     if msg.encoding != 'rgb8':
         raise ValueError(msg.encoding)
     image = Image.frombytes('RGB', (msg.width, msg.height), bytes(msg.data))
+    if overlay:
+        overlay.draw(image)
     buf = io.BytesIO()
     image.save(buf, 'JPEG', quality=92)
     latest = buf.getvalue()
+    if recording:
+        recording.write(latest)
     if Path('/captures').is_dir():
         tmp = Path('/captures/frame.tmp')
         tmp.write_bytes(latest)
@@ -47,6 +51,11 @@ class Stream(BaseHTTPRequestHandler):
 
 rclpy.init()
 node = rclpy.create_node('warehouse_camera')
+overlay = None
+if sys.argv[1] == 'route':
+    from overlay import Overlay
+    overlay = Overlay(node)
+recording = open('/captures/delivery.mjpeg', 'wb', buffering=0) if '--record' in sys.argv else None
 node.create_subscription(Frame, '/view', receive, 1)
 server = ThreadingHTTPServer(('', 8080), Stream)
 threading.Thread(target=server.serve_forever, daemon=True).start()

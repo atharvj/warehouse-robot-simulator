@@ -49,7 +49,7 @@ def launch(args):
         else:
             start('drive_guard')
         if args.view:
-            start('python3', '-u', 'camera.py', args.view)
+            start('python3', '-u', 'camera.py', args.view, *(['--record'] if args.record else []))
         test = start('python3', '-u', 'smoke.py') if args.smoke else None
         if args.tasks or args.goal:
             cmd = ['python3', '-u', 'delivery.py', *(args.tasks or ['custom']),
@@ -90,9 +90,13 @@ if __name__ == '__main__':
     parser.add_argument('--evaluate', action='store_true')
     parser.add_argument('--timeout', type=float, default=100.)
     parser.add_argument('--blocked', action='store_true')
-    parser.add_argument('--view', choices=['aisle', 'overview'])
+    parser.add_argument('--view', choices=['aisle', 'overview', 'route'])
+    parser.add_argument('--record', action='store_true')
+    args = parser.parse_args()
+    if args.record and (not args.view or not Path('/captures').is_dir()):
+        parser.error('--record needs --view and a /captures mount')
     signal.signal(signal.SIGTERM, signal.default_int_handler)
     try:
-        raise SystemExit(launch(parser.parse_args()))
+        raise SystemExit(launch(args))
     except KeyboardInterrupt:
         pass

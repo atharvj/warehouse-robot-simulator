@@ -52,7 +52,9 @@ class DriveGuard final : public rclcpp::Node {
     timer_ = create_wall_timer(50ms, [this]() {
       auto now = Clock::now();
       Twist drive = target_;
-      if (now - received_ > 400ms || now - scanned_ > 1500ms)
+      // Fail closed if two publishers compete on the selected input.
+      if (command_->get_publisher_count() > 1 ||
+          now - received_ > 400ms || now - scanned_ > 1500ms)
         drive = Twist{};
       if (!clear_ && drive.linear.x > 0)
         drive.linear.x = 0;

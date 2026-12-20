@@ -7,6 +7,7 @@ from action_msgs.msg import GoalStatus
 from nav2_msgs.action import NavigateToPose
 from rclpy.action import ActionClient
 from rclpy.parameter import Parameter
+from rclpy.signals import SignalHandlerOptions
 from std_msgs.msg import String
 from tf2_ros import Buffer, TransformListener
 
@@ -94,13 +95,16 @@ class Courier:
 
 def run():
     parser = argparse.ArgumentParser()
-    parser.add_argument('tasks', nargs='*', choices=list(PADS)+['custom'])
+    parser.add_argument('tasks', nargs='+', choices=list(PADS)+['custom'])
     parser.add_argument('--evaluate', action='store_true')
     parser.add_argument('--blocked', action='store_true')
     parser.add_argument('--goal', type=float, nargs=2)
     parser.add_argument('--timeout', type=float, default=100.)
     args = parser.parse_args()
-    rclpy.init()
+    if 'custom' in args.tasks and not args.goal:
+        parser.error('custom requires --goal X Y')
+    # Keep ROS alive long enough to cancel an active action on Ctrl-C.
+    rclpy.init(signal_handler_options=SignalHandlerOptions.NO)
     node = rclpy.create_node('delivery', parameter_overrides=[Parameter('use_sim_time', value=True)])
     robot = Courier(node)
     if args.evaluate:

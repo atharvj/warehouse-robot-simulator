@@ -51,6 +51,8 @@ def launch(args):
         if args.view:
             start('python3', '-u', 'camera.py', args.view, *(['--record'] if args.record else []))
         test = start('python3', '-u', 'smoke.py') if args.smoke else None
+        if args.guard_test:
+            test = start('python3', '-u', 'guard_test.py')
         if args.tasks or args.goal:
             cmd = ['python3', '-u', 'delivery.py', *(args.tasks or ['custom']),
                    '--timeout', str(args.timeout)]
@@ -83,6 +85,7 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--smoke', action='store_true')
+    mode.add_argument('--guard-test', action='store_true')
     mode.add_argument('--nav', action='store_true')
     mode.add_argument('--tasks', nargs='+', choices=['deliver', 'pickup', 'intermediate',
                                                    'cancel', 'unreachable'])

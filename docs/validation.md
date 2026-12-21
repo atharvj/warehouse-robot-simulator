@@ -1,8 +1,41 @@
 # Warehouse Robot Simulator validation
 
+## v1.0.0 release checks
+
+Rechecked December 20, 2026 (Pacific time). The release uses the executable code from [28f0fde](https://github.com/atharvj/warehouse-robot-simulator/commit/28f0fde). Subsequent changes are documentation and media. The historical sections below retain their original measurements.
+
+### Local ARM64 runs
+
+The full offline scripts ran on the M2 Pro. Each row summarizes independent outbound runs. The known map was rasterized from the static warehouse. The survey was the bundled SLAM Toolbox map loaded into AMCL in a new container each time.
+
+| Map | Arrivals | Mean simulated time | Mean travel | Mean goal error | Mean localization error | Minimum clearance |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Known | 10/10 | 19.902 s | 9.968 m | 10.24 cm | 2.84 cm | 10.02 cm |
+| Saved survey | 5/5 | 19.664 s | 9.977 m | 8.96 cm | 1.80 cm | 11.11 cm |
+
+Goal error measures how far the robot actually stopped from the requested point. Localization error compares its final position estimate with Gazebo’s independent world position. Time runs from the client starting the goal through the terminal action result, including any sensor hold and restart. Simulation time excludes startup and the final drift check.
+
+All 30 scored outcomes passed without sampled contacts. The known-map suite also returned to pickup, took a 16.73 m detour around the sealed aisle, reached an intermediate point, rejected a goal inside the crate and canceled in motion. In the fault suite, both controls arrived without a false stop. All six temporary faults (loss, stale and invalid data, twice each) stopped and recovered with one restart. Both permanent losses held the robot stopped through the nine-second deadline with no restart. Smoke, reverse-stop, competing-publisher and clock tests passed separately.
+
+A [fresh checkout](https://github.com/atharvj/warehouse-robot-simulator/tree/7df8918) built with cached Docker layers. The README delivery completed in 19.762 simulated seconds. The two camera commands served live MJPEG frames. The new 330 × 279 survey covered 93.14% of reference free space. The live dropout run stopped after 0.276 simulated seconds, traveled 12.81 cm during the fault, then completed the delivery. Smoke, reverse stopping and publisher inhibition also passed.
+
+### Hosted Linux x86-64
+
+The [release code run](https://github.com/atharvj/warehouse-robot-simulator/actions/runs/50698186450) built the C++ guard and passed Python compilation, focused Flake8 checks, freshness, smoke, saved-map delivery, recovery and permanent loss. A separate [negative check](https://github.com/atharvj/warehouse-robot-simulator/actions/runs/50697766705) requested a successful delivery inside the crate. The action failed, the test exited 1 and GitHub marked the job failed and uploaded its log. The temporary probe was removed.
+
+| Offline scenario | Hosted simulated time | Hosted wall time | Local wall time |
+| --- | ---: | ---: | ---: |
+| Saved survey | 19.780 s | 30 s | 28–32 s |
+| Three-second outage | 22.706 s | 34 s | 31–33 s |
+| Permanent outage | 9.000 s | 19 s | 18–19 s |
+
+Wall time includes container startup, software rendering, ROS discovery, settling and shutdown. Local suites ran concurrently. The observed times overlap, but the runs do not isolate CPU performance. The same thresholds applied on both platforms. Timeouts bound individual runs and the hosted job.
+
+The guard now counts delivery delay against the 400 ms command budget. It clears the previous command on a long scan gap even if a scan arrives before the watchdog tick. The isolated test exercises stale and future scans, live scans without commands, pause, rewind and rearming. Scoring now rejects missing or stale pose histories, short fault windows, incomplete health telemetry and faults injected before actual motion. The tests cover simulated faults only. They sample geometric clearances rather than measuring physical contact forces.
+
 ## Milestone 3 · Mapping and LiDAR faults
 
-December 20, 2026. Local ARM64 Docker, ROS 2 Jazzy, SLAM Toolbox 2.8.5, Nav2 1.3.14 and Gazebo Sim 8.15.0. The earlier sections describe the hardware, motion tests and geometric contact check. Times below are simulated seconds.
+December 20, 2026. Local ARM64 Docker, ROS 2 Jazzy, SLAM Toolbox 2.8.5, Nav2 1.3.14 and Gazebo Sim 8.15.0. The sections below describe the hardware, motion tests and geometric contact check. Times below are simulated seconds.
 
 ### Survey and independent navigation
 
@@ -155,7 +188,7 @@ Tested locally on December 20, 2026. Apple M2 Pro, 10 CPU cores, 16 GiB RAM, mac
 | Python / GCC | 3.12.3 / 13.3.0 |
 | Mesa | 25.2.8 |
 
-[REP 2000](https://github.com/ros-infrastructure/rep/blob/master/rep-2000.rst) lists Noble ARM64 as Tier 1 for Jazzy. The [Gazebo pairing table](https://gazebosim.org/docs/latest/ros_installation/) recommends Harmonic with Jazzy. [Nav2's Jazzy quickstart](https://docs.nav2.org/jazzy/getting_started/quickstart/quickstart/) uses modern Gazebo. Nav2 was not installed. Docker Desktop supplies the [Apple Silicon Linux VM](https://docs.docker.com/desktop/features/vmm/).
+[REP 2000](https://github.com/ros-infrastructure/rep/blob/master/rep-2000.rst) lists Noble ARM64 as Tier 1 for Jazzy. The [Gazebo pairing table](https://gazebosim.org/docs/latest/ros_installation/) recommends Harmonic with Jazzy. [Nav2's Jazzy quickstart](https://docs.nav2.org/jazzy/getting_started/quickstart/quickstart/) uses modern Gazebo. This initial smoke-test image predated the Nav2 integration. Docker Desktop supplies the [Apple Silicon Linux VM](https://docs.docker.com/desktop/features/vmm/).
 
 ### Camera-enabled run
 
@@ -186,7 +219,7 @@ All three commands exited 0 without mounting any source code. The camera run mou
 | Headless with `--network none` | 0.79676 m | 0.79680 m | 0.185 mm | 0.048 mm |
 | Overview camera | 0.80315 m | 0.80320 m | 0.194 mm | 0.049 mm |
 
-In a separate manual session the README's 15 commands produced 0.4896 m of odometry. The final ARM64 image reported 3,395,111,161 bytes. Host free space went from roughly 70 to 66 GiB including Docker cache and concurrent host activity.
+In a separate manual session the original 15 manual commands produced 0.4896 m of odometry. The final ARM64 image reported 3,395,111,161 bytes. Host free space went from roughly 70 to 66 GiB including Docker cache and concurrent host activity.
 
 ### Limitations
 

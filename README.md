@@ -55,4 +55,4 @@ docker run --rm --network none warehouse:local
 
 The first command checks motion, sensors, transforms and stopping. The scripts test drive protection, known-map navigation, saved-map deliveries and sensor failures. They require a POSIX shell and save logs in `captures/`.
 
-In the original five trials on the bundled survey map, all five deliveries succeeded. They averaged **19.69 simulated seconds** and **9.97 m** of travel. These tests cover simulated faults only. See [validation measurements and limitations](docs/validation.md), [GitHub Actions](https://github.com/atharvj/warehouse-robot-simulator/actions/workflows/simulation.yml) and the [MIT license](LICENSE).
+In release testing, the robot completed **10/10 known-map deliveries** and **5/5 deliveries on the saved survey**. The latter averaged 19.66 simulated seconds and 9.98 m of travel. These tests cover simulated faults only. See [validation measurements and limitations](docs/validation.md), [GitHub Actions](https://github.com/atharvj/warehouse-robot-simulator/actions/workflows/simulation.yml) and the [MIT license](LICENSE).

@@ -26,13 +26,17 @@ class DriveGuard final : public rclcpp::Node {
       // Twist is unstamped. DDS source time and the rearm boundary are both
       // system time on this single host. Reject queued pre-recovery samples.
       const auto sent = info.get_rmw_message_info().source_timestamp;
-      if (!valid_ || sent <= rearmed_) return;
+      const auto age = std::chrono::nanoseconds(system_clock_.now().nanoseconds() - sent);
+      if (!valid_ || sent <= rearmed_ || age < 0ns || age >= 400ms) {
+        target_ = Twist{};
+        return;
+      }
       target_ = Twist{};
       if (std::isfinite(msg.linear.x) && std::isfinite(msg.angular.z)) {
         target_.linear.x = std::clamp(msg.linear.x, -0.35, 0.6);
         target_.angular.z = std::clamp(msg.angular.z, -1.2, 1.2);
       }
-      received_ = Clock::now();
+      received_ = Clock::now() - age;
     });
     scan_ = create_subscription<Scan>("/scan", rclcpp::SensorDataQoS().keep_last(1),
       [this](const Scan &msg) {
@@ -44,6 +48,10 @@ class DriveGuard final : public rclcpp::Node {
           inhibit();
           return;
         }
+        // An arriving frame can beat the periodic expiry check. Discard any
+        // command from before a long gap even in that callback ordering.
+        if (sim - last_stamp_ > max_age || Clock::now() - scanned_ > 1500ms)
+          inhibit();
         last_stamp_ = stamp;
         double rear = std::numeric_limits<double>::infinity();
         points_.clear();
@@ -69,7 +77,7 @@ class DriveGuard final : public rclcpp::Node {
         }
         scanned_ = Clock::now();
         if (!valid_) {
-          rearmed_ = rclcpp::Clock(RCL_SYSTEM_TIME).now().nanoseconds();
+          rearmed_ = system_clock_.now().nanoseconds();
           valid_ = true;
         }
         accepted_->publish(msg);
@@ -83,9 +91,10 @@ class DriveGuard final : public rclcpp::Node {
       health_->publish(state);
       Twist drive = target_;
       // Fail closed if two publishers compete on the selected input.
-      if (command_->get_publisher_count() > 1 ||
-          !valid_ || now - received_ > 400ms)
+      if (command_->get_publisher_count() > 1 || !valid_ || now - received_ >= 400ms) {
+        target_ = Twist{};
         drive = Twist{};
+      }
       if (!clear_ && drive.linear.x > 0)
         drive.linear.x = 0;
       if (!rear_clear_ && drive.linear.x < 0) drive.linear.x = 0;
@@ -120,7 +129,7 @@ class DriveGuard final : public rclcpp::Node {
     if (s.header.frame_id != "laser" || s.ranges.size() != 361 ||
         !(std::abs(s.angle_min + M_PI) < .001 && std::abs(s.angle_max - M_PI) < .001 &&
           std::abs(s.angle_increment - M_PI/180) < .00001 &&
-          s.range_min > 0 && s.range_max > s.range_min)) return false;
+          std::isfinite(s.range_max) && s.range_min > 0 && s.range_max > s.range_min)) return false;
     return std::all_of(s.ranges.begin(), s.ranges.end(), [&s](float r) {
       return (std::isfinite(r) && r >= s.range_min && r <= s.range_max) ||
              r == std::numeric_limits<float>::infinity();
@@ -145,6 +154,7 @@ class DriveGuard final : public rclcpp::Node {
   }
 
   std::vector<std::pair<double, double>> points_;
+  rclcpp::Clock system_clock_{RCL_SYSTEM_TIME};
   Twist target_;
   bool clear_ = false, rear_clear_ = false, clear_scan_ = false;
   Clock::time_point received_{}, scanned_{};

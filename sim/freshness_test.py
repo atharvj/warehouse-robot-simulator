@@ -46,12 +46,17 @@ def check():
     phase('continuous stale', 14, 0., lag=40)
     phase('restored without new command', 5, 0., send=False)
     phase('new command', 10, .3)
+    phase('expired command with live scans', 14, 0., send=False)
+    phase('moving before future stamp', 10, .3)
+    phase('future stamp', 10, 0., lag=-10)
+    phase('moving before pause', 10, .3)
     phase('pause', 35, 0., paused=True)
     phase('resume without command', 5, 0., send=False)
     phase('moving', 10, .3)
     tick = 2
     phase('clock reset without command', 5, 0., send=False)
     phase('fresh after reset', 10, .3)
+    print('PASS freshness and command expiry')
     rclpy.shutdown()
 
 

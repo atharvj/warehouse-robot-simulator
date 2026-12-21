@@ -1,16 +1,11 @@
 #!/bin/sh
-# Each process starts a new physics world, particle filter and ROS graph.
-set -u
-image=${IMAGE:-warehouse:m3}
-mkdir -p captures
+# Run each trial in a fresh container and report failures after all trials.
+set -eu
 failed=0
 trial() {
     name=$1
     shift
-    echo "Running $name"
-    log="captures/$name.log"
-    docker run --rm --network none "$image" timeout 300 python3 -u run.py --evaluate "$@" > "$log" 2>&1 || failed=1
-    grep '^RESULT ' "$log" || { tail -20 "$log"; failed=1; }
+    ./check.sh "$name" --evaluate "$@" || failed=1
 }
 i=1
 while [ "$i" -le "${TRIALS:-10}" ]; do

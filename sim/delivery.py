@@ -1,5 +1,6 @@
 """NavigateToPose client. Only Nav2 feedback and simulation time drive decisions."""
 import argparse
+import math
 import time
 
 import rclpy
@@ -24,13 +25,18 @@ class Courier:
         self.status = node.create_publisher(String, 'delivery_status', 1)
         self.handle = None
         self.valid = False
+        self.health_at = 0.
         node.create_subscription(Bool, '/scan_valid', self.health, 1)
 
     def health(self, msg):
         self.valid = msg.data
+        self.health_at = time.monotonic()
+
+    def healthy(self):
+        return self.valid and time.monotonic() - self.health_at < 1.5
 
     def ready(self):
-        return self.valid and self.now() > .1 and self.tf.can_transform(
+        return self.healthy() and self.now() > .1 and self.tf.can_transform(
             'map', 'base_link', self.node.get_clock().now()-rclpy.duration.Duration(seconds=.1))
 
     def now(self):
@@ -82,6 +88,8 @@ class Courier:
                     outcome = 'timeout'
                     break
                 rclpy.spin_once(self.node, timeout_sec=.05)
+            if self.now()-start >= timeout or time.monotonic() >= deadline:
+                outcome = 'timeout'
             if outcome == 'timeout':
                 break
             self.restarts += 1
@@ -107,7 +115,7 @@ class Courier:
             elapsed = self.now() - start
             if elapsed >= timeout or time.monotonic() > deadline:
                 reason = 'timeout'
-            elif not self.valid:
+            elif not self.healthy():
                 reason = 'sensor hold'
             elif self.label == 'cancel' and elapsed >= 2:
                 reason = 'cancel'
@@ -135,6 +143,8 @@ def run():
     parser.add_argument('--goal', type=float, nargs=2)
     parser.add_argument('--timeout', type=float, default=100.)
     args = parser.parse_args()
+    if not math.isfinite(args.timeout) or args.timeout <= 0:
+        parser.error('timeout must be positive and finite')
     if 'custom' in args.tasks and not args.goal:
         parser.error('custom requires --goal X Y')
     # Keep ROS alive long enough to cancel an active action on Ctrl-C.

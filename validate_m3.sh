@@ -1,16 +1,11 @@
 #!/bin/sh
-# Run from the checkout. Every test gets a new ROS graph and simulator.
-set -u
-image=${IMAGE:-warehouse:m3}
-mkdir -p captures/m3-tests
+# Run each trial in a fresh container and report failures after all trials.
+set -eu
 failed=0
 trial() {
     name=$1
     shift
-    echo "Running $name"
-    log="captures/m3-tests/$name.log"
-    docker run --rm --network none "$image" timeout 180 python3 -u run.py --tasks deliver --evaluate "$@" > "$log" 2>&1 || failed=1
-    grep '^RESULT ' "$log" || { tail -20 "$log"; failed=1; }
+    LIMIT=180 ./check.sh "survey-tests/$name" --tasks deliver --evaluate "$@" || failed=1
 }
 i=1
 while [ "$i" -le "${MAP_TRIALS:-5}" ]; do

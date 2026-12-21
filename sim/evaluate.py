@@ -29,10 +29,16 @@ class Evaluation:
         # Score the entire motion and 1.5 s settling interval. These are
         # the chassis and two wheel projections from courier.xacro.
         clearance, distance, contacts, touching = math.inf, 0., 0, False
+        if not self.samples or robot.now()-self.samples[-1][0] > .15:
+            raise RuntimeError('missing or stale world pose at end of test')
+        if self.samples[-1][0]-self.samples[0][0] < duration+1.2:
+            raise RuntimeError('world pose history does not cover the motion and settling period')
         previous = self.samples[0]
         gap = 0.
         for sample in self.samples:
             t, x, y, a = sample
+            if not all(map(math.isfinite, sample)) or t < previous[0]:
+                raise RuntimeError('invalid or out-of-order world pose')
             gap = max(gap, t-previous[0])
             distance += math.dist(previous[1:3], (x, y))
             previous = sample
@@ -57,6 +63,7 @@ class Evaluation:
         passed = (outcome == expected and gap < .15 and len(hold) >= 20 and drift < .01
                   and clearance > .02 and localization < .18
                   and (expected != 'arrived' or error < .20)
+                  and (task != 'unreachable' or distance < .05)
                   and (task != 'cancel' or .15 < distance < 3)
                   and (expected != 'arrived' or task != 'deliver' or excursion > (2.8 if blocked else .8)))
         values = dict(task=task, blocked=blocked, result=outcome, passed=passed, seconds=duration,

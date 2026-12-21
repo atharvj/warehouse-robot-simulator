@@ -10,10 +10,6 @@ on:
         description: Run both complete regression suites
         type: boolean
         default: false
-      failure_probe:
-        description: Verify failure propagation with an unreachable goal
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -36,9 +32,12 @@ jobs:
         run: |
           docker run --rm --network none "$IMAGE" python3 -m compileall -q /sim
           docker run --rm --network none "$IMAGE" python3 -m flake8 --select=E9,F63,F7,F82 /sim
-      - name: Probe a failed delivery
-        if: inputs.failure_probe
-        run: ./check.sh probe --goal 0 0 --evaluate
+      - name: Check clock resets and command expiry
+        run: |
+          docker run --rm --network none "$IMAGE" bash -c \
+            'drive_guard --ros-args -p use_sim_time:=true & timeout 30 python3 -u freshness_test.py' \
+            2>&1 | tee captures/freshness.log
+        shell: bash
       - name: Physics, sensors and transforms
         run: ./check.sh smoke --smoke
       - name: Delivery using the saved survey
@@ -50,6 +49,7 @@ jobs:
       - name: Extended trials
         if: inputs.extended
         run: |
+          ./check.sh guard --guard-test
           ./validate.sh
           ./validate_m3.sh
       - uses: actions/upload-artifact@v4

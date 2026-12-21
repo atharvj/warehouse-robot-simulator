@@ -1,55 +1,58 @@
 # Warehouse Robot Simulator
 
-A differential-drive robot maps a 16 × 14 m warehouse, navigates around a freight crate and stops when its LiDAR data becomes unreliable. Gazebo Harmonic simulates the drive, encoders, IMU, laser and cameras. ROS 2 Jazzy runs locally in Docker.
+A simulated robot maps an unfamiliar warehouse, steers around obstacles to make deliveries, and stops when its laser sensor becomes unreliable.
 
-[![Overhead Gazebo camera with Nav2 plan and traveled route](docs/route.jpg)](docs/delivery.mp4)
+[![The robot leaves the green pickup pad, passes a crate and reaches the blue delivery pad](docs/delivery.gif)](https://github.com/atharvj/warehouse-robot-simulator/raw/refs/heads/main/docs/delivery.mp4)
 
-[Watch mapping](https://github.com/atharvj/warehouse-robot-simulator/raw/refs/heads/main/docs/survey.mp4) · [Watch LiDAR loss and recovery](https://github.com/atharvj/warehouse-robot-simulator/raw/refs/heads/main/docs/lidar.mp4) · [Watch a delivery](https://github.com/atharvj/warehouse-robot-simulator/raw/refs/heads/main/docs/delivery.mp4)
+The blue line shows the planned route. Yellow traces the robot’s estimated position. This preview plays a Gazebo recording at 2.5× speed.
 
-## Build and drive
+**Full recordings (MP4)** · [Autonomous delivery](https://github.com/atharvj/warehouse-robot-simulator/raw/refs/heads/main/docs/delivery.mp4) · [Building the map](https://github.com/atharvj/warehouse-robot-simulator/raw/refs/heads/main/docs/survey.mp4) · [Laser failure and recovery](https://github.com/atharvj/warehouse-robot-simulator/raw/refs/heads/main/docs/lidar.mp4)
 
-Start Docker Desktop. The first build downloads packages. The examples run on native ARM64 Linux on Apple Silicon with software rendering.
+## Run a delivery
+
+Use Docker Desktop on Apple Silicon or Docker Engine on Linux x86-64. The build downloads ROS 2 Jazzy and Gazebo Harmonic. Once built, the simulation runs offline without a GPU or physical robot.
 
 ```sh
 git clone https://github.com/atharvj/warehouse-robot-simulator.git
 cd warehouse-robot-simulator
-docker build -t warehouse:m3 .
-docker run --rm --network none warehouse:m3 python3 -u run.py --tasks deliver --evaluate
+docker build -t warehouse:local .
+docker run --rm --network none warehouse:local python3 -u run.py --tasks deliver --evaluate
 ```
 
-The default known map comes from Gazebo collision geometry. Use `--tasks deliver pickup` for a round trip, `--goal -2 0` for a custom destination in metres, or add `--blocked` to close the central aisle. AMCL estimates the pose, NavFn plans the route and Regulated Pure Pursuit steers through a C++ drive guard.
+This headless run uses a known map built from the warehouse layout. Add `--map maps/warehouse.yaml` to use a map made by the robot instead. The terminal prints progress and a final `RESULT` with the measured distance, clearance and arrival error.
 
-## Map the warehouse
+## Watch the robot
 
-[Survey mode](sim/mapping.py) follows a fixed exploration loop using the pose estimated by ROS SLAM Toolbox. It starts with no map and no ground-truth bridge. A second container loads the saved map into Nav2 and starts AMCL.
+Run one command at a time and open [the live camera](http://127.0.0.1:8080/) while it runs. The camera closes when the task finishes.
+
+**Map the warehouse.** The robot follows a survey loop without an input map. The live view shows the laser map developing alongside the warehouse. The image and its coordinates are saved in `captures/`.
 
 ```sh
 mkdir -p captures
-docker run --rm -v "$PWD/captures:/captures" -p 127.0.0.1:8080:8080 warehouse:m3 python3 -u run.py --mapping --view survey
-docker run --rm --network none -v "$PWD/captures:/captures:ro" warehouse:m3 python3 -u run.py --tasks deliver --map /captures/warehouse.yaml --evaluate
+docker run --rm -p 127.0.0.1:8080:8080 -v "$PWD/captures:/captures" warehouse:local python3 -u run.py --mapping --view survey
 ```
 
-Open [the local camera](http://127.0.0.1:8080/) while mapping. For headless mapping omit the port and `--view survey`. To skip exploration, use `--map maps/warehouse.yaml` with the bundled survey. That map covered **93.35% of reference free space**. Five independent deliveries succeeded, averaging 19.69 simulated seconds and 9.97 m.
-
-## Interrupt the laser
+**Interrupt the laser.** Three simulated seconds of missing scans trigger a stop. The robot waits until it can locate itself again before requesting a new route to the same destination. Replace `loss` with `permanent` to see it stay stopped until the test times out.
 
 ```sh
-docker run --rm -p 127.0.0.1:8080:8080 warehouse:m3 python3 -u run.py --tasks deliver --fault loss --view route
+docker run --rm -p 127.0.0.1:8080:8080 warehouse:local python3 -u run.py --tasks deliver --fault loss --view route
 ```
 
-Watch [the live route](http://127.0.0.1:8080/). The [injector](sim/faults.py) interrupts scans for three simulated seconds. The [guard](sim/drive_guard.cpp) stops motion and discards the previous command. Once scans and localization recover, the [client](sim/delivery.py) can send the goal again once. Permanent loss ends in a stopped timeout. Other modes are `permanent`, `stale`, `invalid` and `control`.
+## How it works
 
-For an interactive session, use `--nav --view route` without a task, name the container `--name courier` before the image name and run `docker exec -it courier /ros_entrypoint.sh python3 -u delivery.py deliver` in another terminal. Ctrl-C cancels the client goal. Manual mode without Nav2 accepts `/cmd_vel` and supports `--view aisle` or `--view overview`.
+- **Gazebo and ROS 2** simulate the warehouse, wheels and sensors. SLAM Toolbox builds the map. Nav2 uses laser readings and wheel motion to estimate position, plan a route and steer.
+- **[C++ drive guard](sim/drive_guard.cpp)** checks clearances, scan timestamps and command age before passing speed commands to the simulated wheels.
+- **[Python delivery client](sim/delivery.py) and [tests](sim/evaluate.py)** send goals, handle cancellation and recovery, and compare the robot’s estimate with its actual simulated motion. Only the tests use Gazebo’s ground-truth position.
 
 ## Verify
 
 ```sh
-docker run --rm --network none warehouse:m3
-docker run --rm --network none warehouse:m3 python3 -u run.py --guard-test
+docker run --rm --network none warehouse:local
+./check.sh guard --guard-test
 ./validate.sh
 ./validate_m3.sh
 ```
 
-The scripts run independent offline containers and write logs under `captures/`. See [validation](docs/validation.md) for measurement definitions, individual trials, failures and recording instructions.
+The first command checks motion, sensors, transforms and stopping. The scripts test drive protection, known-map navigation, saved-map deliveries and sensor failures. They require a POSIX shell and save logs in `captures/`.
 
-[MIT license](LICENSE)
+In the original five trials on the bundled survey map, all five deliveries succeeded. They averaged **19.69 simulated seconds** and **9.97 m** of travel. These tests cover simulated faults only. See [validation measurements and limitations](docs/validation.md), [GitHub Actions](https://github.com/atharvj/warehouse-robot-simulator/actions/workflows/simulation.yml) and the [MIT license](LICENSE).

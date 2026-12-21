@@ -63,11 +63,11 @@ All six temporary impairments finished with one restart each. Both permanent out
 
 ### Reproduce
 
-See the [README](../README.md) for survey, saved-map and live fault commands. The suite uses fresh containers and writes logs under `captures/m3-tests/`. The following checks use the built image.
+See the [README](../README.md) for survey, saved-map and live fault commands. The suite uses fresh containers and writes logs under `captures/survey-tests/`. The following checks use the built image.
 
 ```sh
-docker run --rm --network none warehouse:m3 python3 compare.py maps/warehouse.yaml
-docker run --rm --network none warehouse:m3 bash -c 'drive_guard --ros-args -p use_sim_time:=true & timeout 20 python3 -u freshness_test.py'
+docker run --rm --network none warehouse:local python3 compare.py maps/warehouse.yaml
+docker run --rm --network none warehouse:local bash -c 'drive_guard --ros-args -p use_sim_time:=true & timeout 20 python3 -u freshness_test.py'
 ./validate_m3.sh
 ```
 
@@ -137,7 +137,7 @@ The [delivery clip](delivery.mp4) contains 148 Gazebo RGB frames at 6 fps, inclu
 
 ```sh
 mkdir -p captures
-docker run --rm --network none -v "$PWD/captures:/captures" warehouse:m2 python3 -u run.py --tasks deliver --view route --record --evaluate
+docker run --rm --network none -v "$PWD/captures:/captures" warehouse:local python3 -u run.py --tasks deliver --view route --record --evaluate
 ffmpeg -f mjpeg -framerate 6 -i captures/delivery.mjpeg -c:v libx264 -crf 19 -pix_fmt yuv420p -movflags +faststart captures/delivery.mp4
 ```
 
